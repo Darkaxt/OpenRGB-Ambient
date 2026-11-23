@@ -563,6 +563,56 @@ struct CaptureState {
     }
 };
 
+std::atomic<uint32_t> pendingCaptureReleases{0};
+void (*beforeCaptureRelease)()=nullptr; // test hook: stands in for a capture server that never answers
+
+struct CaptureRelease {
+    GraphicsCaptureSession session{nullptr};
+    Direct3D11CaptureFramePool pool{nullptr};
+    GraphicsCaptureItem item{nullptr};
+    std::shared_ptr<office::Journal> journal;
+    uint64_t generation=0;
+    void close() noexcept {
+        if(beforeCaptureRelease)beforeCaptureRelease();
+        auto step=[&](const char* name,auto action) {
+            if(journal)journal->write("capture_release_begin",{{"generation",generation},{"operation",name}});
+            try {action();if(journal)journal->write("capture_release_complete",{{"generation",generation},{"operation",name}});}
+            catch(hresult_error const& e) {if(journal)journal->write("capture_release_error",{{"generation",generation},{"operation",name},{"hresult",static_cast<int32_t>(e.code())}});}
+            catch(...) {if(journal)journal->write("capture_release_error",{{"generation",generation},{"operation",name}});}
+        };
+        step("session_close",[&]{if(session)session.Close();});
+        step("pool_close",[&]{if(pool)pool.Close();});
+        step("references_release",[&]{session=nullptr;pool=nullptr;item=nullptr;});
+    }
+};
+
+DWORD WINAPI runCaptureRelease(void* raw) {
+    HMODULE module=nullptr;
+    {
+        std::unique_ptr<CaptureRelease> job(static_cast<CaptureRelease*>(raw));
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,reinterpret_cast<LPCWSTR>(&runCaptureRelease),&module);
+        bool apartment=SUCCEEDED(CoInitializeEx(nullptr,COINIT_MULTITHREADED));
+        job->close();
+        job.reset();
+        if(apartment)CoUninitialize();
+    }
+    pendingCaptureReleases--;
+    FreeLibraryAndExitThread(module,0);
+}
+
+// Keeps the plugin DLL loaded until the release thread exits, even if that thread never returns.
+bool startCaptureRelease(std::unique_ptr<CaptureRelease>& job) {
+    HMODULE module=nullptr;
+    if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,reinterpret_cast<LPCWSTR>(&runCaptureRelease),&module)) return false;
+    pendingCaptureReleases++;
+    auto generation=job->generation;auto journal=job->journal;
+    HANDLE thread=CreateThread(nullptr,0,runCaptureRelease,job.get(),0,nullptr);
+    if(!thread) {pendingCaptureReleases--;FreeLibrary(module);return false;}
+    job.release();CloseHandle(thread);
+    if(journal)journal->write("capture_release_detached",{{"generation",generation},{"pending",pendingCaptureReleases.load()}});
+    return true;
+}
+
 class Capture {
     GraphicsCaptureItem item{nullptr};
     Direct3D11CaptureFramePool pool{nullptr};
@@ -645,8 +695,17 @@ public:
         };
         step("frame_unsubscribe",[&]{if(pool && arrived.value)pool.FrameArrived(arrived);});
         step("item_unsubscribe",[&]{if(item && closed.value)item.Closed(closed);});
-        step("session_close",[&]{if(session)session.Close();});
-        step("pool_close",[&]{if(pool)pool.Close();});
+        arrived={};closed={};
+        if(session || pool || item) {
+            // GraphicsCaptureSession::Close is a synchronous call into the capture server and has hung
+            // for a day after a wallpaper window switch, freezing all output. Close on a disposable thread.
+            auto job=std::make_unique<CaptureRelease>(CaptureRelease{std::move(session),std::move(pool),std::move(item),journal,generation});
+            session=nullptr;pool=nullptr;item=nullptr;
+            if(!startCaptureRelease(job)) {
+                if(journal)journal->write("capture_release_detach_error",{{"generation",generation},{"error",static_cast<uint32_t>(GetLastError())}});
+                job->close();
+            }
+        }
         if(journal)journal->write("capture_stop_complete",{{"generation",generation}});
     }
     ~Capture() {stop();}
@@ -1443,7 +1502,7 @@ struct OfficeAmbience::Impl {
             {"display_brightness_display",displayBrightness.display},
             {"capture_bounds",{selectedMonitor.bounds.left,selectedMonitor.bounds.top,selectedMonitor.bounds.right,selectedMonitor.bounds.bottom}},
             {"source_generation",sourceGeneration},
-            {"capture_paused",capturePaused},{"capture_active",capture!=nullptr},
+            {"capture_paused",capturePaused},{"capture_active",capture!=nullptr},{"capture_releases_pending",pendingCaptureReleases.load()},
             {"fullscreen_active",fullscreenActive},{"intensity_muted",intensityMuted()},
             {"fullscreen_executable",fullscreenExecutable},{"fullscreen_profile",fullscreenActive&&config.at("fullscreen_profiles").contains(fullscreenExecutable)},
             {"wallpaper_image_active",wallpaperImageActive},{"wallpaper_image_submitted",wallpaperImageSubmitted},

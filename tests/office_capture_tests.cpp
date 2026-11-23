@@ -115,8 +115,26 @@ void wallpaperPositioning() {
     bool rejected=false;try{office::positionWallpaper(QImage(),{0,0,2,2},{0,0,2,2},DWPOS_FILL,0);}catch(const std::exception&){rejected=true;}
     if(!rejected)throw std::runtime_error("Unavailable wallpaper fabricated an image");
 }
+HANDLE releaseGate=nullptr;
+void hungRelease() {WaitForSingleObject(releaseGate,INFINITE);}
+
+// A capture server that never answers Close must only strand the disposable release thread.
+void detachedCaptureRelease() {
+    releaseGate=CreateEventW(nullptr,TRUE,FALSE,nullptr);beforeCaptureRelease=hungRelease;
+    auto job=std::make_unique<CaptureRelease>();job->generation=7;
+    auto began=Clock::now();
+    if(!startCaptureRelease(job) || job) throw std::runtime_error("Capture release was not handed to its own thread");
+    if(Clock::now()-began>std::chrono::seconds(1) || pendingCaptureReleases!=1)
+        throw std::runtime_error("Hung capture release blocks the output thread");
+    SetEvent(releaseGate);
+    for(int i=0;i<500 && pendingCaptureReleases;++i) Sleep(10);
+    beforeCaptureRelease=nullptr;CloseHandle(releaseGate);
+    if(pendingCaptureReleases) throw std::runtime_error("Released capture thread did not finish");
+}
+
 int main() {
     try {
+        detachedCaptureRelease();
         wallpaperPositioning();
         mainDisplayCrops();
         mediaMattes();
