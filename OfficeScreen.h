@@ -21,6 +21,7 @@
 
 namespace office {
 class OfficeScreen final {
+    friend struct OfficeScreenTest;
     using Json=screen::Json;
     struct Display {
         std::wstring name;HDC dc{};std::array<std::array<WORD,256>,3> baseline{},applied{};
@@ -183,24 +184,32 @@ class OfficeScreen final {
         },reinterpret_cast<LPARAM>(this));
         if(!displays.empty())saveBaselines();
     }
+    void updateForegroundApplication(const QString& executable,bool fullscreen){
+        // LightBulb #475: shell/taskbar focus and unavailable process identity
+        // do not end an application's pause (which otherwise flashes gamma).
+        auto basename=executable.section('\\',-1).toLower();
+        if(basename.trimmed().isEmpty()||basename=="explorer.exe"||basename=="shellexperiencehost.exe"||basename=="startmenuexperiencehost.exe")return;
+        pauseReason.clear();
+        const auto& s=document.at("settings");
+        if(s.at("IsApplicationWhitelistEnabled").get<bool>()&&!s.at("WhitelistedApplications").is_null())for(auto& item:s.at("WhitelistedApplications"))
+            if(QString::compare(executable,QString::fromStdString(item.at("ExecutableFilePath")),Qt::CaseInsensitive)==0&&!executable.isEmpty())pauseReason="excluded-application";
+        if(s.at("IsPauseWhenFullScreenEnabled").get<bool>()&&fullscreen)pauseReason="fullscreen-application";
+    }
     void updateForeground(){
-        if(!foregroundInvalid)return;foregroundInvalid=false;pauseReason.clear();
+        if(!foregroundInvalid)return;foregroundInvalid=false;
         HWND foreground=GetForegroundWindow();if(!foreground||!IsWindowVisible(foreground))return;
         DWORD pid{};GetWindowThreadProcessId(foreground,&pid);HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);
         wchar_t pathBuffer[32768]{};DWORD length=32768;QString executable;
         if(process){if(QueryFullProcessImageNameW(process,0,pathBuffer,&length))executable=QString::fromWCharArray(pathBuffer,length);CloseHandle(process);}
-        auto basename=executable.section('\\',-1).toLower();
-        if(basename=="explorer.exe"||basename=="shellexperiencehost.exe"||basename=="startmenuexperiencehost.exe")return;
-        const auto& s=document.at("settings");
-        if(s.at("IsApplicationWhitelistEnabled").get<bool>()&&!s.at("WhitelistedApplications").is_null())for(auto& item:s.at("WhitelistedApplications"))
-            if(QString::compare(executable,QString::fromStdString(item.at("ExecutableFilePath")),Qt::CaseInsensitive)==0&&!executable.isEmpty())pauseReason="excluded-application";
         // A captioned maximized window covers the monitor when the taskbar
         // auto-hides; only borderless fullscreen applications pause.
         const bool captioned=IsZoomed(foreground)&&(GetWindowLongPtrW(foreground,GWL_STYLE)&WS_CAPTION)==WS_CAPTION;
-        if(s.at("IsPauseWhenFullScreenEnabled").get<bool>()&&!captioned){
+        bool fullscreen=false;
+        if(!captioned){
             RECT bounds{};MONITORINFO info{};info.cbSize=sizeof(info);auto monitor=MonitorFromWindow(foreground,MONITOR_DEFAULTTONULL);
-            if(monitor&&GetWindowRect(foreground,&bounds)&&GetMonitorInfoW(monitor,&info)&&bounds.left<=info.rcMonitor.left&&bounds.top<=info.rcMonitor.top&&bounds.right>=info.rcMonitor.right&&bounds.bottom>=info.rcMonitor.bottom)pauseReason="fullscreen-application";
+            fullscreen=monitor&&GetWindowRect(foreground,&bounds)&&GetMonitorInfoW(monitor,&info)&&bounds.left<=info.rcMonitor.left&&bounds.top<=info.rcMonitor.top&&bounds.right>=info.rcMonitor.right&&bounds.bottom>=info.rcMonitor.bottom;
         }
+        updateForegroundApplication(executable,fullscreen);
     }
     static std::pair<UINT,UINT> shortcut(const Json& value){
         if(value.is_object()){

@@ -37,6 +37,35 @@ struct Api : StubOpenRGBPluginAPIInterface {
 };
 void require(bool value,const char* message) {if(!value) throw std::runtime_error(message);}
 
+namespace office {
+struct OfficeScreenTest {
+    static void run(){
+        QTemporaryDir dir;require(dir.isValid(),"Screen pause fixture directory");
+        OfficeScreen screen(std::filesystem::path(dir.path().toStdWString()),false);
+        auto& settings=screen.document["settings"];
+        settings["IsPauseWhenFullScreenEnabled"]=true;
+        settings["IsApplicationWhitelistEnabled"]=true;
+        settings["WhitelistedApplications"]={{{"ExecutableFilePath","C:\\Apps\\Excluded.exe"}}};
+        screen.updateForegroundApplication("C:\\Apps\\Video.exe",true);
+        require(screen.pauseReason=="fullscreen-application","Fullscreen app did not pause screen adjustment");
+        for(auto shell:{"C:\\Windows\\explorer.exe","C:\\Windows\\ShellExperienceHost.exe","C:\\Windows\\StartMenuExperienceHost.exe","","   "}){
+            screen.updateForegroundApplication(shell,true);
+            require(screen.pauseReason=="fullscreen-application","Shell/unknown focus ended the fullscreen pause");
+        }
+        screen.updateForegroundApplication("c:\\apps\\EXCLUDED.EXE",false);
+        require(screen.pauseReason=="excluded-application","Case insensitive application exclusion lost");
+        screen.updateForegroundApplication("C:\\Windows\\EXPLORER.EXE",false);
+        require(screen.pauseReason=="excluded-application","Taskbar focus ended an excluded app's pause");
+        screen.updateForegroundApplication("C:\\Apps\\Normal.exe",false);
+        require(screen.pauseReason.empty(),"Eligible ordinary app did not resume screen adjustment");
+        settings["IsPauseWhenFullScreenEnabled"]=false;
+        screen.updateForegroundApplication("C:\\Apps\\Video.exe",true);
+        require(screen.pauseReason.empty(),"Disabled fullscreen exclusion still paused");
+        require(!screen.lightingPaused()&&!QFile::exists(QString::fromStdWString((std::filesystem::path(dir.path().toStdWString())/"office-screen-baseline.json").wstring())),"Foreground fixture changed RGB pause or acquired gamma");
+    }
+};
+}
+
 struct OfficeLifecycleTest {
     static void statusCheckpoints(){
         QTemporaryDir dir;auto root=std::filesystem::path(dir.path().toStdWString()),path=root/"office-ambience.json";
@@ -427,6 +456,7 @@ struct OfficeLifecycleTest {
         require(SystemParametersInfoW(SPI_GETSCREENSAVEACTIVE,0,&saverAfter,0)&&SystemParametersInfoW(SPI_GETSCREENSAVETIMEOUT,0,&timeoutAfter,0)&&saverBefore==saverAfter&&timeoutBefore==timeoutAfter,"Awake changed screensaver configuration");
     }
     static void run() {
+        office::OfficeScreenTest::run();
         statusCheckpoints();
         intensityPolicy();
         fullscreenProfiles();

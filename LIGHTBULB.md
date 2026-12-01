@@ -1,7 +1,7 @@
 # Integrated screen adjustment
 
 Upstream: https://github.com/Tyrrrz/LightBulb
-Incorporated reference: f74285784be7bc191872c06b1b5e644eb209b98b (2026-11-06 inspection).
+Incorporated reference: d0c56eb040503bcb847e8ea1dad7ca6db5a7f7d0 (2026-12-01 inspection).
 License: LICENSE-LightBulb-MIT.txt; the unmodified upstream favicon.ico is embedded.
 Authoritative requirements and stage status: native OpenRGB repository's
 office-integration-specification.md, R29-R36.
@@ -11,6 +11,7 @@ office-integration-specification.md, R29-R36.
 | LightBulb.Core/Cycle.cs, SolarTimes.cs | OfficeScreenPolicy.h, source-derived cycle/solar regression vectors |
 | Services/GammaService.cs, PlatformInterop/DeviceContext.cs | OfficeScreen.h, native gamma ownership, lifecycle/readback/restoration |
 | Services/SettingsService.cs, ViewModels/Components/DashboardViewModel.cs | OfficeScreen.h, private settings import, offsets, exclusions, hotkeys, cycle preview |
+| Services/ExternalApplicationService.cs, DashboardViewModel.UpdateIsPaused (#475) | OfficeScreen.h: retain automatic screen pause for shell/taskbar or unavailable foreground identity; resume on the next eligible app. Native captioned maximized windows remain distinct from borderless fullscreen. |
 | App.axaml, Views/Components/Settings/* | OfficeScreenPanel.inc, Day/Night page (screen settings plus per-light night levels) and exact two root pause submenus |
 | favicon.ico | assets/office/lightbulb.ico |
 | Views/Components/DashboardView.axaml, Views/Controls/Arc.cs, ArcPoint.cs, Converters/CycleStateToMaterialIconKindConverter.cs | OfficeSundial.h: native day/night/transition arcs, owner-clock marker, state symbols and applied readouts |
@@ -25,6 +26,13 @@ location/exclusion/hotkey data. RGB topology remains office-ambience.json.
 Pause deadlines represent explicit user choices, not operation-cancellation timers.
 Gamma baseline restoration is independent of capture teardown. The scheduler runs
 on the existing worker; GUI work must not stall display or RGB ownership.
+
+December maintenance reviewed all five commits after f74285784be7bc191872c06b1b5e644eb209b98b.
+The upstream persistent-window restoration (#474) already matches Office's retained
+Qt window/tray lifecycle. Avalonia cleanup, .NET 11 tooling and README screenshots
+do not apply to the native implementation. Cycle, solar, gamma, settings and hotkey
+sources are unchanged. The #475 adaptation has regression coverage in the real
+OfficeScreen owner without acquiring display gamma or changing the host foreground.
 
 The sundial consumes the owner's effective current/preview time and the same cycle
 boundaries used for gamma. Interpolation is presentation-only, follows real owner
