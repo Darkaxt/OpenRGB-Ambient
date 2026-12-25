@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: Darkaxt/OpenRGB
-          ref: 9384438f61e6bfeb000998c8977945b21ff0917e
+          ref: 3b7f97cd449d95f4fb6c0c89bd50151f079bacbf
           path: native-openrgb
       - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06
         id: qt
